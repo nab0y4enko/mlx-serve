@@ -1970,7 +1970,7 @@ pub const Encoder = struct {
     }
 
     /// A complete history clip keeps all five latents. Only padded target windows drop the tail.
-    pub fn encodeHistory(self: *const Encoder, pixels: mlx.mlx_array, pool_lift: u64, alloc: std.mem.Allocator, s: S, progress: ?Progress) !mlx.mlx_array {
+    pub fn encodeHistory(self: *const Encoder, pixels: mlx.mlx_array, pool_lift: u64, alloc: std.mem.Allocator, s: S, progress: ?Progress, staged: bool) !mlx.mlx_array {
         const lift = pool.Cap.raise(pool_lift);
         defer lift.restore();
         var g = ops.Graph.init(alloc, s);
@@ -1983,7 +1983,8 @@ pub const Encoder = struct {
         else
             try self.encodeTiled(x, alloc, s, progress));
         if (mlx.getShape(moments)[2] != TOKENS_CHUNK_SIZE) return error.RefLatentDepthMismatch;
-        return self.normalize(try samplePosterior(&g, moments, 42), s);
+        const latents = if (staged) try stagedPosterior(&g, moments, .history, 0) else try samplePosterior(&g, moments, 42);
+        return self.normalize(latents, s);
     }
 
     pub fn encodeStagedAnchor(self: *const Encoder, pixels: mlx.mlx_array, index: usize, pool_lift: u64, alloc: std.mem.Allocator, s: S, progress: ?Progress) !mlx.mlx_array {

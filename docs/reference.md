@@ -126,6 +126,8 @@ Each recorded window uses the original seed plus its zero-based index. From the 
 
 A driven chain supports two or three windows of at most 124 frames each. The total must include at least one new frame from the final window. At 124 frames per window, the starts are 0, 123 and 246. For these trimmed shots omit `last_frame_image`. It is only available when the whole last window is delivered. By default `prompt` applies throughout. To change the text between windows, also send `chain_prompts` with one nonempty string per window. The raw RGB cap applies to the entire response.
 
+Two optional booleans let recorded FL2VA requests compare conditioning methods. Both default to false. `driving_audio_sinc` applies a band-limited filter to the encoder input while keeping the returned PCM identical. `driving_mlx_noise` samples the keyframe posterior from seed 42 and follows MLX Python's draw order for conditioning and video. Use a fixed request seed and `fast: false`, changing one field at a time. The fixture command in `tests/dump_minimax_h3_staged_noise.py` compares packed anchors, noise and the first update using fixed moments and model velocity.
+
 To generate a soundtrack on a base FL2VA pack, send `video_to_audio: true` to `/v1/video/generations` with a prompt,
 width, height, `num_frames` and `init_video.frames` (base64 PNG or JPEG at that size, exactly 17k+5 frames).
 The response carries only a 32 kHz stereo soundtrack in the usual `audio_*` fields. The client keeps the picture and
