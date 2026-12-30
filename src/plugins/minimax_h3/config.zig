@@ -336,7 +336,8 @@ pub fn billRequest(dir: *const abi.PackDir, m: *const abi.Machine, body: abi.Str
     }
     const held = encodeHeldBytes(c.width, c.height, h3.temporalShape(c.frames).frame_count);
     const vae = dir.fileBytes("video_vae.safetensors");
-    return @max(billLoad(dir, m), vae + held + billedEncodeLift(vae, held, m));
+    const text = if (c.frozen) c.prompt_bytes * ROW_BYTES else 0;
+    return @max(billLoad(dir, m) +| text, vae + held + billedEncodeLift(vae, held, m));
 }
 
 /// The pack's file sizes a plan prices.
@@ -427,7 +428,7 @@ fn promptBytes(sc: *std.json.Scanner) ?u64 {
     }
 }
 
-const EncodeCanvas = struct { windows: u32 = 1, prompt_bytes: u64 = 0, driving: bool = false, width: u32 = h3.DEFAULT_CANVAS.w, height: u32 = h3.DEFAULT_CANVAS.h, frames: u32 = h3.DEFAULT_FRAMES };
+const EncodeCanvas = struct { frozen: bool = false, windows: u32 = 1, prompt_bytes: u64 = 0, driving: bool = false, width: u32 = h3.DEFAULT_CANVAS.w, height: u32 = h3.DEFAULT_CANVAS.h, frames: u32 = h3.DEFAULT_FRAMES };
 
 /// Read the requested encode geometry without copying uploaded media.
 fn encodeCanvas(body: []const u8) ?EncodeCanvas {
@@ -464,6 +465,7 @@ fn encodeCanvas(body: []const u8) ?EncodeCanvas {
             c.prompt_bytes = promptBytes(&sc) orelse return null;
             continue;
         }
+        if (std.mem.eql(u8, key, "video_to_audio")) c.frozen = (sc.peekNextTokenType() catch return null) == .true;
         if (std.mem.eql(u8, key, "init_video")) has_init = (sc.peekNextTokenType() catch return null) != .null;
         sc.skipValue() catch return null;
     }
@@ -872,4 +874,11 @@ test "minimax_h3 driving_audio: admission prices the stereo encoder only on FL2V
     const realita = avatar.packDir();
     try std.testing.expectEqual(0, billRequest(&realita, &.{}, .of("{\"driving_audio\":\"AAAA\"}")));
     try std.testing.expectEqual(0, billRequest(&d, &.{}, .of("{\"driving_audio\":null}")));
+}
+
+test "minimax_h3 video_to_audio prices prompt rows without counting uploaded frames" {
+    const mem: @import("../../sdk/testing/fixture.zig").MemDir = .{ .files = &.{} };
+    const d = mem.packDir();
+    const body = "{\"prompt\":\"" ++ ("x" ** 32768) ++ "\",\"width\":32,\"height\":32,\"num_frames\":5,\"init_video\":{\"frames\":[]},\"video_to_audio\":true}";
+    try std.testing.expect(billRequest(&d, &.{}, .of(body)) >= 32768 * ROW_BYTES);
 }

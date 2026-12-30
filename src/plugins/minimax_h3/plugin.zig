@@ -464,6 +464,11 @@ fn fitSoundtrack(pcm: []const f32, want: usize) !?[]f32 {
     return out;
 }
 
+// The decoder holds source frames locally. Only the stereo PCM16 leaves the server.
+fn fitsSoundtrack(source_rgb: u64, latent_t: u32) bool {
+    return source_rgb <= 1 << 30 and @as(u64, latent_t) * h3.audio_mod.HOP_LENGTH * 4 <= 1 << 20;
+}
+
 /// `init_video` + `init_step` (video-to-video) decoded into `out`; a clip the run cannot start from is a named
 /// refusal. Neither field set leaves `out` empty.
 fn initClip(req: *const abi.Request, b: *const job.Body, need: InitNeeds, s: mlx.mlx_stream, out: *InitMedia) !?Verdict {
@@ -748,7 +753,10 @@ fn step(ep: *anyopaque, req: *const abi.Request, progress: *const abi.Progress) 
         }
     }
     const rgb = video_out.rgbBytes(delivered, width, height);
-    if (rgb > video_out.MAX_RGB_BYTES) return req.refuseFmt(.unsupported, video_out.TOO_LARGE, video_out.TOO_LARGE_FMT, .{ delivered, width, height, rgb / (1024 * 1024), video_out.MAX_RGB_BYTES / (1024 * 1024) });
+    if (b.flag("video_to_audio")) {
+        if (!fitsSoundtrack(rgb, shape.audio_t))
+            return bad("'video_to_audio' exceeds 1 GiB decoded RGB or 1 MiB stereo PCM16");
+    } else if (rgb > video_out.MAX_RGB_BYTES) return req.refuseFmt(.unsupported, video_out.TOO_LARGE, video_out.TOO_LARGE_FMT, .{ delivered, width, height, rgb / (1024 * 1024), video_out.MAX_RGB_BYTES / (1024 * 1024) });
 
     var drive: ?Drive = null;
     defer if (drive) |d| d.deinit();
@@ -846,7 +854,7 @@ fn step(ep: *anyopaque, req: *const abi.Request, progress: *const abi.Progress) 
         break :blk .{ budget.rows, budget.bytes };
     } else blk: {
         var n = config.worstChainRows(width, height, shape.frame_count, @intCast(kfs.n), has_last_kf, chain_windows, e.supports_refs, ref_rows, has_audio_vae);
-        if (driven) {
+        if (driven or init.freeze_video) {
             var longest: usize = if (prompt_count == 0) prompt.len else 0;
             for (prompts[0..prompt_count]) |text| longest = @max(longest, text.len);
             n += longest + history_rows;
@@ -2079,4 +2087,12 @@ test "minimax_h3 video_to_audio requires explicit single-window options of the r
         const out = try pack.run("{\"prompt\":\"wind\",\"video_to_audio\":true," ++ case[0] ++ "}");
         try testing.expect(out == .refused and std.mem.indexOf(u8, out.refused.why.slice(), case[1]) != null);
     }
+}
+
+test "minimax_h3 video_to_audio caps decoded input separately from the response" {
+    const source = video_out.rgbBytes(124, 2048, 1152);
+    try testing.expect(source > video_out.MAX_RGB_BYTES);
+    try testing.expect(fitsSoundtrack(source, 207));
+    try testing.expect(!fitsSoundtrack(video_out.rgbBytes(124, 4096, 2304), 207));
+    try testing.expect(!fitsSoundtrack(source, std.math.maxInt(u32)));
 }
