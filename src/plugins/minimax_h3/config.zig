@@ -284,7 +284,7 @@ pub fn billLoad(dir: *const abi.PackDir, m: *const abi.Machine) callconv(.c) u64
 /// What a video VAE encode holds beside the VAE and its lifted pool: one tile pass, and the clip's own copies for an
 /// init_video clip (keyframes and references are small beside a pass).
 pub fn encodeHeldBytes(width: u32, height: u32, frames: u32) u64 {
-    return h3.encodePassBytes() + h3.encodeClipBytes(width, height, frames);
+    return h3.encodePassBytes() +| h3.encodeClipBytes(width, height, frames);
 }
 
 /// The pool an encode may lift to inside a plan that has `room` and holds `held` beside the lift, never past `billed`.
@@ -336,8 +336,9 @@ pub fn billRequest(dir: *const abi.PackDir, m: *const abi.Machine, body: abi.Str
     }
     const held = encodeHeldBytes(c.width, c.height, h3.temporalShape(c.frames).frame_count);
     const vae = dir.fileBytes("video_vae.safetensors");
+    if (held > std.math.maxInt(u64) - vae) return std.math.maxInt(u64);
     const text = if (c.frozen) c.prompt_bytes * ROW_BYTES else 0;
-    return @max(billLoad(dir, m) +| text, vae + held + billedEncodeLift(vae, held, m));
+    return @max(billLoad(dir, m) +| text, vae + held +| billedEncodeLift(vae, held, m));
 }
 
 /// The pack's file sizes a plan prices.
@@ -901,4 +902,20 @@ test "minimax_h3 driving_audio: escaped field names cannot bypass admission" {
     const expected = billRequest(&d, &.{}, .of(normal));
     try std.testing.expect(expected > 7 * ROW_BYTES);
     try std.testing.expectEqual(expected, billRequest(&d, &.{}, .of(escaped)));
+}
+
+test "minimax_h3 video_to_audio: escaped names and oversized unknown keys keep the full bill" {
+    const mem: @import("../../sdk/testing/fixture.zig").MemDir = .{ .files = &.{} };
+    const d = mem.packDir();
+    const escaped = "{\"" ++ ("\\u0061" ** 300) ++ "\":0," ++
+        \\"init_\u0076ideo":{"frames":[]},"video_to_\u0061udio":true,"width":32,"height":32,"num_frames":5,
+    ++ "\"\\u0070rompt\":\"" ++ ("x" ** 32768) ++ "\"}";
+    try std.testing.expect(billRequest(&d, &.{}, .of(escaped)) >= 32768 * ROW_BYTES);
+}
+
+test "minimax_h3 video_to_audio admission saturates before an impossible canvas can wrap" {
+    const mem: @import("../../sdk/testing/fixture.zig").MemDir = .{ .files = &.{.{ .name = "video_vae.safetensors", .bytes = "v" }} };
+    const d = mem.packDir();
+    const body = "{\"width\":4294967295,\"height\":4294967295,\"num_frames\":124,\"init_video\":{\"frames\":[]},\"video_to_audio\":true}";
+    try std.testing.expectEqual(std.math.maxInt(u64), billRequest(&d, &.{}, .of(body)));
 }
