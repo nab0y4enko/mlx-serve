@@ -148,6 +148,7 @@ struct VoiceGenView: View {
     @StateObject private var recorder = AudioRecorder()
 
     @State private var text: String = ""
+    @State private var direction = ""
     @State private var model: AudioModelPreset = .qwen3TTS06B8bit
     @AppStorage("audioGenKokoroVoice") private var kokoroVoice = "af_heart"
     @AppStorage("audioGenPhononVoice") private var phononVoice = ""
@@ -274,6 +275,15 @@ struct VoiceGenView: View {
                         phononVoicePicker
                     }
                     textSection
+                    if model.supportsDirection {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Delivery direction (optional)").font(.app(.headline).weight(.semibold))
+                            TextField("Delivery direction", text: $direction,
+                                      prompt: Text("Softly, with a smile"), axis: .vertical)
+                                .lineLimit(1...4)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
                     if VoiceGenInputs.showsReference(model) { referenceSection }
                     // Generate stands apart from the settings it acts on.
                     actionRow.padding(.top, 14)
@@ -701,6 +711,7 @@ struct VoiceGenView: View {
         lanModel = LanPick.lanId(s.modelId)
         keepResident = s.keepResident
         text = s.text
+        direction = s.direction
         // The clip is a temp transcode; only restore it while it still exists.
         refAudioURL = s.refAudioPath.flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
         refText = refAudioURL == nil ? "" : s.refText
@@ -713,6 +724,7 @@ struct VoiceGenView: View {
         s.modelId = LanPick.persisted(lanModel: lanModel, presetId: model.id)
         s.keepResident = keepResident
         s.text = text
+        s.direction = direction
         s.refAudioPath = refAudioURL?.path
         s.refText = refText
         return s
@@ -733,6 +745,7 @@ struct VoiceGenView: View {
             voice: selectedVoice,
             refAudioPath: clones ? refAudioURL?.path : nil,
             refText: model.requiresReferenceTranscript ? refText : "",
+            direction: direction,
             keepResident: keepResident,
             lanModelId: lanModel
         )

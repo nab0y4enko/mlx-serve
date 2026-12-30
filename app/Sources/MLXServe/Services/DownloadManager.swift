@@ -404,7 +404,7 @@ class DownloadManager: ObservableObject {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         guard let mt = cfg?["model_type"] as? String ?? markerModelType(inDir: dir),
               let marker = requiredMediaMarker(modelType: mt) else { return true }
-        if mt == "fish_drama3" {
+        if mt == "fish_drama3" || mt == "voxcpm2" {
             let path = URL(fileURLWithPath: dir)
             let repo = PackSource.read(dir: dir)?.repo ?? path.deletingLastPathComponent().lastPathComponent + "/" + path.lastPathComponent
             guard let component = CustomMediaModels.bundle(arch: mt, repoId: repo)?.components.first else { return false }

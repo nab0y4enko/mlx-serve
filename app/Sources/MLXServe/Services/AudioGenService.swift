@@ -222,11 +222,14 @@ final class AudioGenService: ObservableObject {
     nonisolated static func requestBody(modelName: String, request: AudioGenRequest,
                                         refAudioB64: String?) throws -> [String: Any] {
         var json: [String: Any] = ["model": modelName, "input": request.text, "speed": request.speed]
-        if let voice = request.voice {
+        if let instructions = request.instructions { json["instructions"] = instructions }
+        if let voice = request.voice, !request.model.supportsDirection {
             json["voice"] = voice
         } else if AudioGenRequest.clonableReference(request) != nil {
+            if (request.model.supportsDirection || request.model.requiresReferenceTranscript), refAudioB64?.isEmpty != false {
+                throw MediaGenError.emptyInput("Reference audio")
+            }
             if request.model.requiresReferenceTranscript {
-                guard refAudioB64?.isEmpty == false else { throw MediaGenError.emptyInput("Reference audio") }
                 let transcript = request.refText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !transcript.isEmpty else { throw MediaGenError.emptyInput("Reference transcript") }
                 json["ref_text"] = transcript
@@ -242,7 +245,8 @@ final class AudioGenService: ObservableObject {
             "model: \(modelName)",
             "speed: \(String(format: "%.2f", request.speed))",
         ]
-        if let voice = request.voice { lines.append("voice: \(voice)") }
+        if let voice = request.voice, !request.model.supportsDirection { lines.append("voice: \(voice)") }
+        if let instructions = request.instructions { lines.append("instructions: \(instructions)") }
         if let ref = AudioGenRequest.clonableReference(request) {
             lines.append("reference_voice: \((ref as NSString).lastPathComponent)")
         }

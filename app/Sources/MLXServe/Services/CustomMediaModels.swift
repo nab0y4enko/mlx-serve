@@ -77,6 +77,7 @@ enum CustomMediaModels {
                                     approxRAMGB: Int(ceil(Double(bytes) / 1_073_741_824)) + 8,
                                     recommendedRefSeconds: family.recommendedRefSeconds,
                                     description: family.description, backend: .drama3)
+        case "voxcpm2": return .voxcpm2
         case "kokoro": return .kokoro82M
         case "gradium_phonon_tts": return .phonon31M
         case "supertonic": return .supertonic

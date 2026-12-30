@@ -79,6 +79,7 @@ struct MediaComponent: Equatable {
                 return true
             }
         }
+        guard readyMarkers.contains("codec.safetensors") else { return false }
         // mlx-audio's Drama converter doesn't put the shard count in the file name.
         let count: Int
         switch repo {
@@ -858,6 +859,14 @@ extension AudioModelPreset {
                 components: [MediaComponent(
                     repo: repo, selection: FileSelection(),
                     readyMarkers: ["config.json", "tokenizer.json", "codec.safetensors"], requiresModelWeights: true
+                )], sizeEstimateGB: approxDownloadGB
+            )
+        case .voxcpm2:
+            return MediaBundle(
+                id: "voxcpm2:\(repo)", displayName: name,
+                components: [MediaComponent(
+                    repo: repo, selection: FileSelection(excludeSubstrings: [".gguf"]),
+                    readyMarkers: ["config.json", "tokenizer.json"], requiresModelWeights: true
                 )], sizeEstimateGB: approxDownloadGB
             )
         case .ming: return .ming(repo: repo, displayName: name, sizeGB: approxDownloadGB)

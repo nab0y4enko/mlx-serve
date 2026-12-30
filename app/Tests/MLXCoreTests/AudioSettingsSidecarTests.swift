@@ -34,6 +34,30 @@ final class AudioSettingsSidecarTests: XCTestCase {
         XCTAssertNil(try AudioGenService.requestBody(modelName: "m", request: req, refAudioB64: nil)["ref_text"])
     }
 
+    func testVoxCPM2DirectionAndRecordingTravelTogether() throws {
+        var saved = AudioGenSettings()
+        saved.modelId = AudioModelPreset.voxcpm2.id
+        saved.direction = "  quiet, thoughtful  "
+        let restored = try JSONDecoder().decode(AudioGenSettings.self, from: JSONEncoder().encode(saved))
+        var req = AudioGenRequest(model: restored.resolvedModel, text: "Hello.", refAudioPath: "clip.wav",
+                                  direction: restored.direction)
+        let body = try AudioGenService.requestBody(modelName: req.model.repo, request: req, refAudioB64: "QUJD")
+        XCTAssertEqual(body["instructions"] as? String, "quiet, thoughtful")
+        XCTAssertEqual(body["ref_audio"] as? String, "QUJD")
+        XCTAssertEqual(body["input"] as? String, "Hello.")
+        XCTAssertNil(body["ref_text"])
+        XCTAssertNil(body["voice"])
+        XCTAssertTrue(AudioGenService.settingsText(req, modelName: "m").contains("instructions: quiet, thoughtful"))
+        XCTAssertThrowsError(try AudioGenService.requestBody(modelName: "m", request: req, refAudioB64: nil))
+        req.refAudioPath = nil
+        let directed = try AudioGenService.requestBody(modelName: "m", request: req, refAudioB64: nil)
+        XCTAssertEqual(directed["instructions"] as? String, "quiet, thoughtful")
+        XCTAssertNil(directed["ref_audio"])
+        req.model = .mingTTS
+        XCTAssertNil(try AudioGenService.requestBody(modelName: "m", request: req, refAudioB64: nil)["instructions"])
+        XCTAssertFalse(AudioGenService.settingsText(req, modelName: "m").contains("instructions"))
+    }
+
     func testBuiltInVoiceIsSentAndRecordedWithoutAReferenceClip() throws {
         let req = AudioGenRequest(model: .kokoro82M, text: "hello", voice: "af_bella")
         let body = try AudioGenService.requestBody(modelName: req.model.repo, request: req, refAudioB64: "stale")
