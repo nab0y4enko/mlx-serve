@@ -982,3 +982,9 @@ sentence could exceed the row limit after the first progress report had already 
 stream. Preflight every tokenized turn and reserve the two largest possible history turns,
 including their frame limits. The late-cue cases in `test_fish_drama3.sh` require a JSON 400
 on both streaming formats.
+
+### A byte array could switch a dots edit to the PCM sample rate
+Zig's typed JSON decoder accepts an array of bytes for a string and quoted digits for an integer.
+An array spelling `pcm` selected a 24 kHz edit while the host still expected a WAV.
+The editor now checks the scalar token types before conversion. The HTTP test submits an array
+for each string field and a quoted value for each integer field, and expects a 400 before synthesis.
