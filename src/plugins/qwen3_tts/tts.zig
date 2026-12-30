@@ -1657,6 +1657,7 @@ pub const TtsModel = struct {
     // Talkers project their one-position inputs together. Each owns its
     // attention history, text position, sampling state and queued frame.
     pub const VoiceLane = struct {
+        limit: u32 = std.math.maxInt(u32),
         pf: Prefill,
         clip: ?mlx.mlx_array,
         cache: StackCache,
@@ -3301,6 +3302,9 @@ pub const Synthesizer = struct {
         const io_t = std.Io.Threaded.global_single_threaded.io();
         const t1 = std.Io.Timestamp.now(io_t, .boot);
         const codes = try self.model.generateCodes(p.ids, max_frames, progress, p.cond);
+        if (codes.len == max_frames) {
+            if (progress) |sink| sink.emit(sse.truncated_stage, 0, 0);
+        }
         const gen_ns: u64 = @intCast(t1.untilNow(io_t, .boot).nanoseconds);
         defer self.allocator.free(codes);
         if (codes.len == 0) return self.allocator.alloc(f32, 0);

@@ -86,7 +86,28 @@ def wav(**fields):
 def refused(needle, **fields):
     status, body = post({'input': text, **fields})
     assert status == 400 and needle in json.loads(body)['error']['message'], (fields, status, body[:300])
+# Independent limits on two simultaneous jobs, including an uncapped replay.
+from concurrent.futures import ThreadPoolExecutor
+def speech(limit, **fields):
+    payload = {'input': text, 'seed': 1, 'max_frames': limit, **voice, **fields}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=120) as response:
+        return response.headers.get("X-Audio-Truncated"), response.read()
+for limit in (0, 2049, 1.5, True, None):
+    refused("max_frames", max_frames=limit, **voice)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    for cap, (flag, clip) in zip((1, 3), pool.map(speech, (1, 3))):
+        assert flag == "true" and len(clip) == 44 + cap * 1920 * 2, (cap, flag, len(clip))
+flag, pcm = speech(1, response_format="pcm")
+assert flag == "true" and len(pcm) == 3840, (flag, len(pcm))
+_, stream = speech(1, stream=True)
+events = [json.loads(line[6:]) for line in stream.splitlines() if line.startswith(b"data: ")]
+assert events[-1]["type"] == "complete" and events[-1]["truncated"] is True
+assert b"audio_truncated" not in stream
+flag, whole = speech(2048)
 one = wav(seed=1, **voice)
+assert flag is None and whole == one, "the frame limit changed the default or leaked truncation"
+print('PASS: max_frames bounds, per-request caps, truncation and default replay')
 assert one == wav(seed=1, **voice), 'the same seed drew different audio'
 assert one != wav(seed=2, **voice), 'another seed drew the same audio'
 print('PASS: seed picks the draw')

@@ -192,6 +192,8 @@ Media generation endpoints take `"stream": true` for SSE progress ending in a ba
 
 ### Qwen3-TTS voice cloning
 
+All Qwen3-TTS packs accept `max_frames`, an integer from 1 through 2048 (default 2048). Each generated frame lasts 80 ms. Reaching the limit before end of speech sets `X-Audio-Truncated: true` on WAV or PCM responses, or `"truncated": true` on the final SSE event.
+
 On `POST /v1/audio/speech`, a Qwen3-TTS Base pack clones from `ref_audio` (a base64-encoded 24 kHz mono 16-bit WAV). On its own the clip sets the voice. With `ref_text`, the clip's exact transcript, the model continues the recording, so its pace and mood carry over too:
 
 - `language` pins the spoken language: a name from the checkpoint's `talker_config.codec_language_id` (any case: `english`, `portuguese`, `spanish`, …). Omit it or send `auto` to let the model infer the language from the text, as before. Any other value, a dialect key included, returns HTTP 400. Pin it when the text could pass for a close language (Brazilian Portuguese read with Spanish phonetics).

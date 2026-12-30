@@ -36,6 +36,12 @@ const Verdict = abi.Verdict;
 /// Frames one request may generate (12.5 per second: ~164 s).
 const max_frames = 2048;
 
+fn frameLimit(body: *const job.Body) error{InvalidLimit}!u32 {
+    const limit = (body.whole("max_frames") catch return error.InvalidLimit) orelse return max_frames;
+    if (limit == 0 or limit > max_frames) return error.InvalidLimit;
+    return @intCast(limit);
+}
+
 const Engine = struct {
     synth: tts.Synthesizer,
     grouped: bool,
@@ -248,7 +254,7 @@ fn speechBatch(ep: *anyopaque, group: abi.Span(abi.SpeechJob)) callconv(.c) void
         return;
     };
     for (lanes[0..n], owners[0..n]) |l, r| {
-        if (!l.done and l.frames.items.len + 1 < max_frames) continue;
+        if (!l.done and l.frames.items.len + 1 < l.limit) continue;
         if (!l.done) l.accept(m) catch |err| {
             finishVoice(r, job.failure(err, "speech read failed"), .{});
             continue;
@@ -258,6 +264,7 @@ fn speechBatch(ep: *anyopaque, group: abi.Span(abi.SpeechJob)) callconv(.c) void
             finishVoice(r, job.client_left, .{});
             continue;
         }
+        if (l.frames.items.len == l.limit) @import("../../sdk/media/progress.zig").markTruncated(&r.progress);
         progress.emit("Decoding audio", 0, 0);
         const out = e.synth.finishVoice(l) catch |err| {
             finishVoice(r, job.failure(err, "speech decode failed"), .{});
@@ -273,6 +280,7 @@ fn prepare(e: *Engine, req: *const abi.Request, progress: *const abi.Progress, l
     defer body.deinit();
     if (body.flag("warm_only")) return if (lane == null) warm(e, &body) else bad("warm-up is a separate job");
 
+    const limit = frameLimit(&body) catch return bad("max_frames must be an integer from 1 to 2048");
     const text = body.str("input") orelse body.str("text") orelse return bad("missing 'input'");
     if (text.len == 0) return bad("empty 'input'");
     if (tooLong("input", text)) |v| return v;
@@ -308,9 +316,10 @@ fn prepare(e: *Engine, req: *const abi.Request, progress: *const abi.Progress, l
     };
     if (lane) |l| {
         l.* = e.synth.startVoice(text, job.progressOf(progress), voice) catch |err| return job.failure(err, "voice setup failed");
+        l.limit = limit;
         return .ok;
     }
-    const out = e.synth.synthesizeWav(text, max_frames, job.progressOf(progress), voice) catch |err| return switch (err) {
+    const out = e.synth.synthesizeWav(text, limit, job.progressOf(progress), voice) catch |err| return switch (err) {
         error.Cancelled => job.client_left,
         else => job.failure(err, "synthesis failed"),
     };
@@ -851,3 +860,46 @@ test "qwen3_tts encoder: a frame per 1920 samples begun, each blind to what foll
 }
 
 const MediaPack = @import("../../sdk/testing/media_pack.zig").MediaPack(@This());
+
+test "qwen3_tts plugin: max_frames refuses invalid limits and marks only clipped speech" {
+    const Events = struct {
+        fn report(ctx: ?*anyopaque, stage: abi.Str, _: u32, _: u32) callconv(.c) void {
+            if (std.mem.eql(u8, stage.slice(), @import("../../sdk/media/progress.zig").truncated_stage))
+                @as(*bool, @ptrCast(ctx.?)).* = true;
+        }
+        fn boundary(_: ?*anyopaque) callconv(.c) bool {
+            return false;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var pack = try MediaPack.open(arena.allocator());
+    defer pack.close();
+    try testing.expectEqualStrings("max_frames must be an integer from 1 to 2048", try whyOf(&pack, "{\"input\":\"Hi.\",\"max_frames\":0}"));
+    // The greedy fixture masks EOS on the first draw, then chooses it.
+    const e: *Engine = @ptrCast(@alignCast(pack.engine));
+    e.synth.model.cfg.temperature = 0;
+    inline for (.{ "1", "2", "2048" }, 0..) |limit, i| {
+        var clipped = false;
+        const out = try pack.runWithProgress("{\"input\":\"Hi.\",\"max_frames\":" ++ limit ++ "}", &.{}, &.{
+            .ctx = &clipped,
+            .report = Events.report,
+            .boundary = Events.boundary,
+        });
+        try testing.expectEqual(@as(usize, 44 + 1920 * 2), out.ok.len);
+        try testing.expectEqual(i == 0, clipped);
+    }
+}
+
+test "qwen3_tts plugin: max_frames parser bounds" {
+    inline for (.{ "{}", "{\"max_frames\":1}", "{\"max_frames\":300}", "{\"max_frames\":2048}" }, .{ 2048, 1, 300, 2048 }) |json, want| {
+        var body = job.Body.parse(testing.allocator, json) orelse unreachable;
+        defer body.deinit();
+        try testing.expectEqual(want, try frameLimit(&body));
+    }
+    inline for (.{ "0", "-1", "2049", "1.0", "null", "\"2\"" }) |invalid| {
+        var body = job.Body.parse(testing.allocator, "{\"max_frames\":" ++ invalid ++ "}") orelse unreachable;
+        defer body.deinit();
+        try testing.expectError(error.InvalidLimit, frameLimit(&body));
+    }
+}

@@ -21,7 +21,8 @@ voice; without `ref_text` only its first 30 s are read, since the app sends a ch
 only when all of it was cached; 8 clips, least recently used out), `language` (a `talker_config.codec_language_id` name, any case, dialects
 excluded: the codec prefix becomes `[think, think_bos, <id>, think_eos]`; absent or `auto` = the auto prefix; anything
 else a named 400), `seed` (the sampler's; absent = 0). `input`, `ref_text` and `instructions` are at most 4096
-characters each (a named 400). Generation stops at codec EOS or 2048 frames.
+characters each (a named 400). Generation stops at codec EOS or `max_frames` (integer 1–2048, default 2048,
+12.5 frames/s). Hitting the cap sets `X-Audio-Truncated: true` on WAV and PCM or `"truncated":true` on SSE completion.
 
 Voice controls are honoured or refused by name, never dropped:
 - `voice` (or `speaker`): on CustomVoice a `talker_config.spk_id` name (any case), REQUIRED; the 400 lists the
