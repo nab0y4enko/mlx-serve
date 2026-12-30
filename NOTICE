@@ -14,6 +14,15 @@ Apache License, Version 2.0
 ================================================================================
 
 --------------------------------------------------------------------------------
+dots-tts-mlx
+https://github.com/sb1992/dots-tts-mlx
+Shraey Bhatia and contributors
+Licensed under the Apache License, Version 2.0.
+
+The Dots CAM++ checkpoint layout and batch-normalization folding in
+`src/sdk/media/campplus.zig` follow dots-tts-mlx's speaker loader.
+
+--------------------------------------------------------------------------------
 Splash
 https://github.com/incoai/splash
 Copyright incoai / Splash contributors
@@ -345,6 +354,16 @@ The fish_drama3 speech plugin ports the frame prompt, generation, temporal
 codebook tower and Fish S1 DAC from mlx-audio. Model weights are downloaded
 separately and subject to the Fish Audio Community License.
 https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE
+
+--------------------------------------------------------------------------------
+speech-mlx
+https://github.com/xiaozealer/speech-mlx
+Copyright (c) 2026 Zile Xiao
+Licensed under the MIT License (the permission and warranty terms in LICENSE).
+
+`src/plugins/voice_assessment/wav2vec.zig` adapts the emotion2vec and UTMOS
+inference code and `src/sdk/media/campplus.zig` follows the Dots Edit
+variance floor. Model weights are distributed separately.
 
 --------------------------------------------------------------------------------
 Svelte 5.57.2
@@ -788,6 +807,13 @@ and they are listed because they made that work possible.
   * mlx-lm's `mlx_lm/models/inkling2` (MIT, ml-explore/mlx-lm#2086), the
     reference and parity oracle for `inkling2_loop`, its image tower and its
     processor.
+  * studio-dots-ai/dots.tts and its dots-studio/dots.tts.edit checkpoint
+    (Apache-2.0), xiaozealer/speech-mlx (MIT),
+    sb1992/dots-tts-mlx (Apache-2.0) and the Qwen2 model in ml-explore/mlx-lm
+    (MIT), references for the dots_tts_edit plugin's speech editor, CAM++
+    speaker encoder, patch transformer, flow solver and AudioVAE.
+  * OpenBMB/VoxCPM2 (Apache-2.0) and Blaizzy/mlx-audio (MIT), the reference
+    for the VoxCPM2 speech architecture, causal audio VAE and parity oracle.
   * inclusionAI's Ming-3.0-tts modeling code and Blaizzy/mlx-audio (MIT), the
     references for the `ming_tts` plugin's model, task and text frontend ports.
   * hexgrad/misaki (Apache-2.0), whose pronunciation dictionaries are fetched

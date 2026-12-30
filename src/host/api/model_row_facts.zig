@@ -177,3 +177,7 @@ test "fish_drama3 is served as speech" {
     const dir = buf[0..try tmp.dir.realPath(t.io, &buf)];
     try t.expectEqualStrings("speech", modalityName(t.io, dir, "fish_drama3") orelse "unclaimed");
 }
+
+test "voxcpm2 is advertised as speech" {
+    try std.testing.expectEqualStrings("speech", modalityName(std.testing.io, "", "voxcpm2") orelse "");
+}

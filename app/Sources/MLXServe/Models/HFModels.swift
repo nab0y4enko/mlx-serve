@@ -93,9 +93,10 @@ private let mediaModelTypePrefixes: [String] = ["flux2", "krea", "mage_flow", "q
 // `MediaModalityParityTests` reads every media plugin's `model_types` out of src/plugins/*/config.zig and
 // asserts this agrees; the server's own discovery and dispatch read those plugins.
 private let mediaModelTypeExactValues: Set<String> = [
-    "qwen3_tts", "fish_drama3", "dense", "AudioVideo", "acestep", "acemusic", "minimax_h3", "minimax_h3_image", "minimax_music3", "kokoro",
+    "qwen3_tts", "fish_drama3", "voxcpm2", "dense", "AudioVideo", "acestep", "acemusic", "minimax_h3", "minimax_h3_image", "minimax_music3", "kokoro",
     "mageflow", "stable_audio3", "clef", "d1", "yue2", "heartmula", "nemotron_diarization", "trellis2", "pixal3d",
     "idol", "flito", "bailingmm_moe_v2_lite", "gradium_phonon_tts", "supertonic", "stella_gnm_motion",
+    "dots_tts",
 ]
 
 /// `dense` is a generic `model_type`: the server's ming_tts claims it only beside `ditar_config` and
@@ -133,7 +134,7 @@ func isDecisionModelType(_ modelType: String) -> Bool {
 /// pane's Audio section via `AudioModelPreset.allIncludingVoiceOnly`, so this
 /// hides nothing the user needs; it only keeps the Discover door shut.
 func discoverableMediaModelType(_ modelType: String) -> Bool {
-    !["kokoro", "supertonic"].contains(modelType) && isMediaModelType(modelType)
+    !["kokoro", "supertonic", "dots_tts"].contains(modelType) && isMediaModelType(modelType)
 }
 
 /// Which create pane a media checkpoint belongs to.
@@ -164,6 +165,8 @@ enum MediaModality: CaseIterable {
     /// The pane of the local pack at `path`: what the server says of it when it lists the pack (an outside
     /// plugin's packs included), else the app's own map of `modelType` (no server, or an older one).
     static func of(modelType: String, path: String, rows: [ModelInfo]) -> MediaModality? {
+        // Editing needs a source recording in addition to the voice reference.
+        if modelType == "dots_tts" { return nil }
         if let served = ModelSettingsApply.row(for: path, in: rows)?.modality { return MediaModality(served: served) }
         return MediaModality(modelType: modelType)
     }
@@ -175,7 +178,7 @@ enum MediaModality: CaseIterable {
             || modelType == "bailingmm_moe_v2_lite" { self = .image; return }
         if modelType.hasPrefix("hunyuan3d") || modelType == "trellis2" || modelType == "pixal3d" || modelType == "idol" || modelType == "flito" { self = .mesh; return }
         switch modelType {
-        case "qwen3_tts", "fish_drama3", "kokoro", "dense", "gradium_phonon_tts", "supertonic": self = .voice
+        case "qwen3_tts", "fish_drama3", "voxcpm2", "kokoro", "dense", "gradium_phonon_tts", "supertonic": self = .voice
         case "acestep", "acemusic", "minimax_music3", "yue2", "heartmula": self = .music
         case "stable_audio3": self = .sound
         case "AudioVideo", "minimax_h3": self = .video

@@ -273,15 +273,17 @@ def events(r):
         if line.startswith(b"data: "):
             yield json.loads(line[6:])
 
-before = log.stat().st_size
-with post(stream=True) as r:
-    assert any(e.get("stage") == "Generating" and e["step"] == 1 for e in events(r))
-for _ in range(120):
-    if b"job cancelled: the client left" in log.read_bytes()[before:]:
-        break
-    time.sleep(1)
-else:
+def disconnect(stage, step, **extra):
+    before = log.stat().st_size
+    with post(stream=True, **extra) as r:
+        assert any(e.get("stage") == stage and e["step"] == step for e in events(r))
+    for _ in range(120):
+        if b"job cancelled: the client left" in log.read_bytes()[before:]:
+            return
+        time.sleep(1)
     raise AssertionError("H3 ignored the disconnect")
+
+disconnect("Generating", 1)
 with post(stream=True) as r:
     d = next(e for e in events(r) if e["type"] == "complete")
 assert (d["format"], d["frames"], d["width"], d["height"], d["fps"]) == ("rgb8", 5, 256, 256, 24)
@@ -299,6 +301,34 @@ assert base64.b64decode(other["audio_data"]) == struct.pack("<hh", 8192, 8192) *
 pixels = base64.b64decode(other["data"])
 assert len(pixels) == 5 * 256 * 256 * 3 and pixels != base64.b64decode(d["data"])
 print("PASS: changing only the recording changes RGB and returns padded 24 kHz mono as 32 kHz stereo")
+
+# Only the last window hears the changed samples. Neither join may move or crossfade the master.
+chain = dict(chain_windows=3, chain_total_frames=12, last_frame_image=None,
+             chain_prompts=["two fields", "they move", "they stop"])
+for change in [dict(chain_total_frames=9), dict(chain_total_frames=14), dict(chain_prompts=["one"]),
+               dict(chain_prompts=["one", " ", "three"]), dict(last_frame_image=image)]:
+    with post(**{**chain, **change}) as r:
+        assert r.status == 400 and b"chain_" in r.read(512)
+disconnect("Window 2/3: Generating", 3, **chain, driving_audio=recording(bytes(16000 * 4)))
+
+def take(tail):
+    track = bytes(12000 * 4) + struct.pack("<hh", tail, -tail) * 4000
+    with post(**chain, driving_audio=recording(track), stream=True) as r:
+        seen = set()
+        for event in events(r):
+            if event["type"] == "complete":
+                assert seen == {1, 2, 3} and event["frames"] == 12
+                assert base64.b64decode(event["audio_data"]) == track
+                rgb = base64.b64decode(event["data"])
+                assert len(rgb) == 12 * 256 * 256 * 3
+                return rgb
+            if event.get("stage", "").endswith(": Generating"):
+                seen.add(int(event["stage"].split()[1].split("/")[0]))
+    raise AssertionError("chain had no completion")
+quiet, loud = take(0), take(16000)
+join = 9 * 256 * 256 * 3
+assert quiet[:join] == loud[:join] and quiet[join:] != loud[join:]
+print("PASS: driven three-window trim, prompts, exact PCM and isolated last-window change")
 PY
 [ $? -eq 0 ] || rc=1
 python3 -c "import json,sys;json.dump({'prompt':'a static abstract scene of two solid color fields','num_frames':5,'width':256,'height':256,'steps':12,'seed':3,'fast':False,'first_frame_image':sys.argv[1]}, open('/tmp/test_h3_fl2va_req.json','w'))" "$B64"
@@ -364,6 +394,40 @@ if [ "$code" = "200" ] && grep -q "step-cache reused" "$LOG" && grep -q "attn-br
   echo "PASS: default-fast engages both levers (log-counted)"
 else
   echo "FAIL: default-fast did not engage (http $code)"; rc=1
+fi
+
+# Vary only the pictures at a fixed prompt and seed.
+if [ "$HAS_FL2VA" = "yes" ] && [ "$HAS_REF2VA" != "yes" ]; then
+  python3 - "$PORT" <<'PY' || rc=1
+import base64, json, struct, sys, urllib.request, zlib
+
+def chunk(tag, payload):
+    return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+def generate(reverse):
+    frames = []
+    for t in range(5):
+        row = b"".join(bytes((x * 4, t * 50, 255 - x * 4)) for x in range(64))
+        if reverse and t > 0:
+            row = bytes(255 - b for b in row)
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+               + chunk(b"IDAT", zlib.compress((b"\0" + row) * 64)) + chunk(b"IEND", b""))
+        frames.append(base64.b64encode(png).decode())
+    body = dict(prompt="overall_soundscape: soft wind.", seed=27, steps=2, width=64, height=64,
+                num_frames=5, video_to_audio=True, init_video=dict(frames=frames))
+    req = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}/v1/video/generations",
+                                 json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=900) as reply:
+        out = json.load(reply)
+    assert not {"data", "frames", "height", "width", "fps", "format"}.intersection(out), "unexpected video payload"
+    assert (out["audio_format"], out["audio_sample_rate"], out["audio_channels"]) == ("pcm_s16le", 32000, 2)
+    pcm = base64.b64decode(out["audio_data"])
+    assert any(pcm) and abs(len(pcm) / (32000 * 4) - 5 / 24) < .06
+    return pcm
+
+assert generate(False) != generate(True), "audio ignored the source"
+print("PASS: video_to_audio returned only stereo audio conditioned on the picture")
+PY
 fi
 
 # [7] ref2va. The two partitions ship IDENTICAL files and geometry — only the

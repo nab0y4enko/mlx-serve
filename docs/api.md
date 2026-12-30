@@ -171,7 +171,7 @@ Without the draft the model runs on MLX. When Splash would fit this Mac's memory
 - `POST /v1/decisions` — typed decisions (d1, Clef): `{"model", "state": <string|object>, "questions": {id: {"type": "choice"|"score"|"noul", "instructions", "criteria"}}}` returns `answers` (`choice`+`confidence`+`probabilities`, `score`+`confidence`+`legend`+`probabilities`, or `noul`). An object state is serialized like Python's `json.dumps`. Limits: 64 questions (`MLX_SERVE_LAYA_MAX_QUESTIONS`), 32768 input tokens (`MLX_SERVE_LAYA_MAX_INPUT_TOKENS`), 4 MB body. A d1-2B pack also takes up to 16 `images` (base64 or data URLs); `audio` and `video` are a 400, as are images on D1-3B; `choice` criteria is an object or a list of labels, up to 255 options. d1-2B and d1-Omni-2B also take `"multiple": true` on a choice (answers `choices` and each option's P(yes) in `probabilities`) and `{"type": "number", "range": [low, high], "step"?, "unit"?}` (answers `number`, the median, and `interval`, the central 80%); `text`, `date`, `box` and a `number` without a `range` are a 400. A Clef pack also takes up to 16 `images` (base64 or data URLs).
   - Clef’s `max_length` budgets the entire input, including the prompt, images and schema. The default and maximum are 16,384 tokens, reduced by any lower server or backbone limit. Values outside the integer range from 1 to that maximum return HTTP 400. By default Clef cuts the end of the state to fit and reports the number of dropped tokens in `usage.truncated_tokens` only when it cuts. Set `"truncate": false` to get HTTP 400 instead. If the fixed content alone exceeds the budget, Clef always returns HTTP 400.
 - `POST /v1/images/generations`, `POST /v1/images/edits` — image generation and instruction edits; the edits endpoint speaks the OpenAI SDK's multipart shape (`client.images.edit`), including repeated `image[]` for multi-reference. Opt-in `"preview": true` on `/v1/images/generations` with `"stream": true` attaches a Latent2RGB JPEG (`preview_max_side`, default 256, `0` = latent native) to each denoise `progress` event (MiniMax-H3-Image, FLUX.2, MOSS-Image, Krea, Qwen-Image, Ming-Image; not Mage-Flow)
-- `POST /v1/audio/speech` — Qwen3-TTS (Base: `ref_audio` clones a voice, with `ref_text` its delivery too; CustomVoice: `voice` names a built-in speaker, `instructions` style it; VoiceDesign: `instructions` describe the voice; `seed`), Kokoro (`voice` picks or blends one of 54), [Fish Audio Drama 3](#fish-audio-drama-3) (multi-speaker, streaming and cloning), [Phonon](#phonon-speech) (streaming PCM), [Supertonic](#supertonic-speech) or Ming-3.0-tts (below), WAV by default; on Qwen3-TTS and Kokoro `response_format: "pcm"` answers the same samples with no header (`audio/pcm`, not with `stream`), and an LFM3 speech model streams like [Phonon](#phonon-speech)
+- `POST /v1/audio/speech` — Qwen3-TTS (Base: `ref_audio` clones a voice, with `ref_text` its delivery too; CustomVoice: `voice` names a built-in speaker, `instructions` style it; VoiceDesign: `instructions` describe the voice; `seed`), Kokoro (`voice` picks or blends one of 54), [Fish Audio Drama 3](#fish-audio-drama-3), VoxCPM2, [Phonon](#phonon-speech) (streaming PCM), [Supertonic](#supertonic-speech), Ming-3.0-tts or [dots.tts.edit](#dotsttsedit-speech-editing) (below), WAV by default; on Qwen3-TTS and Kokoro `response_format: "pcm"` answers the same samples with no header (`audio/pcm`, not with `stream`), and an LFM3 speech model streams like [Phonon](#phonon-speech)
 - [Live microphone and interruption events](#live-conversation) via WebSocket at `/v1/audio/conversation`
 - `POST /v1/audio/transcriptions` — speech to text with Qwen3-ASR (mlx-community's `Qwen3-ASR-0.6B`/`1.7B` packs), the OpenAI SDK's multipart form (`client.audio.transcriptions.create`): a WAV `file` (any rate and channel count; one past 20 minutes is transcribed in pieces cut where it is quietest), optional `language` (ISO code or name; omitted, the model detects it), `prompt` (context such as names to spell), `temperature`, `response_format` `json`, `text`, `verbose_json`, `srt`, `vtt` or `diarized_json`, and `timestamp_granularities[]` (`word` adds `words`). Times come from Qwen3-ForcedAligner (`mlx-community/Qwen3-ForcedAligner-0.6B-8bit`, listed with the `alignment` capability and loaded when a request asks for times): `verbose_json` segments end at sentences and pauses, every word carries `start`/`end`, `srt`/`vtt` are those segments, and a clip past 180 s is cut where it is quietest and each piece transcribed and timed, as the official toolkit does. It times Chinese, Cantonese, English, German, Spanish, French, Italian, Portuguese, Russian, Korean and Japanese; another language, or no aligner on disk, gives one segment over the clip (`srt`/`vtt` without an aligner are a named 400). `diarized_json` is OpenAI's speaker-labelled shape (`segments` with `speaker` "A", "B", … in the order they first speak) from Nemotron 3 Diarization (`mlx-community/Nemotron-3-Diarization-8bit`, up to eight speakers, listed with the `diarization` capability), run once over the whole clip; a segment also closes where the speaker changes. Without the diarizer on disk it is a named 400; `known_speaker_names[]` is too. With Nemotron 3.5 Transcribe loaded none of this needs a companion: it times every word with its own CTC head (NVIDIA's banded aligner; a pack converted without the head, like mlx-audio's, answers `verbose_json` untimed and `srt`/`vtt` with a named 400), `diarized_json` asks it for the card's speaker-tagged transcript and names each word's speaker from its own speaker model, and it drafts with its MTP head. No `stream`; other audio formats are named 400s
   - With `timestamp_granularities[]=word`, `diarized_json` includes a top-level `words` array only for models that score words (currently Nemotron 3.5 Transcribe with a CTC head). Qwen3-ASR omits this array.
@@ -183,11 +183,12 @@ Without the draft the model runs on MLX. When Splash would fit this Mac's memory
 - `POST /v1/models/rescan` — pick up downloads and drop inactive discovered models whose paths have disappeared (the app calls it after every download)
 - `POST /tokenize`, `POST /detokenize`, `GET /props` — tokenizer round-trip and llama.cpp-style server props
 - `GET /metrics`, `GET /metrics.json` — Prometheus + JSON (needs `--metrics`)
+- `POST /v1/audio/assessments` — [speaker embeddings, emotion scores or voice quality](#audio-assessments)
 - `POST /v1/audio/motion` — speech to facial and head motion ([below](#live-motion))
 - `GET /v1/responses/{id}`, `DELETE /v1/responses/{id}` — fetch / delete stored responses
 - `POST /v1/cache/export`, `POST /v1/cache/import`, `GET /v1/cache/rdma/info`, `POST /v1/cache/rdma/{offer,accept,pull,quiesce}`, `DELETE /v1/cache/rdma/offer/{id}` — opt-in peer KV-cache transfer ([below](#kv-cache-transfer))
 
-Every media endpoint takes `"stream": true` for SSE progress ending in a base64 `complete` payload. Image and video streams also accept `"preview": true` for a cheap JPEG on each denoise step (off by default; cached-velocity H3 video steps stay preview-less, and Mage-Flow image packs carry no Latent2RGB table). Media LoRAs use one grammar everywhere: `lora_paths` + `lora_scales`, up to 8, stacked. The paths are files on the server's disk, so only a client on the server's own machine may send them; from anyone else (LAN sharing, `--api-key`) a request carrying them is a 403.
+Media generation endpoints take `"stream": true` for SSE progress ending in a base64 `complete` payload. Image and video streams also accept `"preview": true` for a cheap JPEG on each denoise step (off by default; cached-velocity H3 video steps stay preview-less, and Mage-Flow image packs carry no Latent2RGB table). Media LoRAs use one grammar everywhere: `lora_paths` + `lora_scales`, up to 8, stacked. The paths are files on the server's disk, so only a client on the server's own machine may send them; from anyone else (LAN sharing, `--api-key`) a request carrying them is a 403.
 
 ### Qwen3-TTS voice cloning
 
@@ -225,6 +226,25 @@ Connect a WebSocket to `/v1/audio/conversation?model=mlx-community/Qwen3-ASR-0.6
 The WebSocket handles input, speech detection and transcription. The client owns the conversation history, response requests, cancellation and playback. The file transcription API is unchanged.
 
 Add `&motion_model=<id>` for the listener's motion from a [motion model](#live-motion): the playback reference is the face's own voice, the microphone its partner's. Outside a reply the server sends binary messages about every 200 ms: u32 `0x4D4F0000 | flags` (flag bit 0: these frames start a new timeline), u32 frame count `K`, then `K × D` f32, all little-endian (`D` as [below](#live-motion)). The timeline restarts after `speech.started` and `response.stop`. A failure sends `{"type":"error","source":"motion",...}` and the conversation goes on; a motion model that cannot load turns motion off until the next connection. Recognition, chat, speech and motion are four models: start the server with `--max-resident-models 4` or more, or one is unloaded and loaded again each turn.
+
+### Audio assessments
+
+`POST /v1/audio/assessments` accepts one clip and one model. Select an installed model with the
+`assessment` capability in `/v1/models`. The response is a single JSON object.
+
+```json
+{"model":"zealerx/campplus-mlx","audio":"<base64 WAV>"}
+```
+
+| Model | Result |
+|---|---|
+| `zealerx/campplus-mlx` | `embedding`, an array of 192 floats. Normalize each vector to unit length for cosine similarity. |
+| `zealerx/emotion2vec_plus_large-mlx` | `scores`, the probabilities for the nine labels in the pack, including `中立/neutral` and `<unk>`. |
+| `zealerx/UTMOS22-strong-mlx` | `mos`, the predicted mean opinion score on a 1–5 scale. |
+
+Send a WAV of 45 ms to 30 seconds, encoded as 16-bit or 24-bit PCM or float32, with up to
+32 MiB of base64. The server averages channels and resamples to 16 kHz. Use mono 16 kHz
+for reproducible comparisons across resamplers. Streaming is unsupported.
 
 ### Live motion
 
@@ -291,6 +311,25 @@ curl http://localhost:8080/v1/audio/speech -H 'Content-Type: application/json' \
 
 - `voice` is `F1`-`F5` or `M1`-`M5` (default `F1`), `language` an ISO code (default `en`), `speed` 0.5 to 2 (default 1.05), `seed` reproducible. `ref_audio` and `instructions` are a 400.
 - A buffered WAV is 44.1 kHz mono. `response_format: "pcm"` and streamed audio are 24 kHz mono PCM16; a streamed request is sent a phrase at a time.
+
+### dots.tts.edit speech editing
+
+`POST /v1/audio/speech` with `zealerx/dots.tts.edit-mlx` edits a recording. Supply the original words as `input` (up to 3,200 UTF-8 bytes), the recording as `source_audio`, and the speaker reference as `ref_audio`. You can use the same clip for both. Each clip must be a base64-encoded mono WAV at 24 or 48 kHz lasting 0.1 to 40 seconds. The speaker encoder uses up to 10 seconds of the prepared reference.
+
+```json
+{
+  "model": "zealerx/dots.tts.edit-mlx",
+  "input": "Hello!",
+  "source_audio": "<base64 WAV>",
+  "ref_audio": "<base64 WAV>",
+  "instructions": "<emo type=\"happy\" level=\"2\">Hello!</emo>",
+  "seed": 123
+}
+```
+
+`instructions` supplies the desired text or the model's edit markup (up to 4,096 UTF-8 bytes). For example, to change one word, use `Good <sub targ="morning">evening</sub>!` with `input` set to `Good evening!`. The editor also handles `ins`, `del`, `emo`, `pitch`, `rate`, `enhance`, `bg`, `pause/` and `spk_transfer/`. Escape literal angle brackets as `&lt;` and `&gt;`.
+
+The default result is a 48 kHz mono PCM16 WAV. `response_format: "pcm"` returns headerless 24 kHz mono PCM16. `seed` defaults to 0. `steps` sets the Euler steps per output frame (1–64, default 32). `max_frames` caps the output (1–500, default 500). Each frame spans 160 ms and the source and output share a budget of 500 frames. The editor is available through the API only.
 
 ### Ming-3.0-tts speech
 
