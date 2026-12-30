@@ -162,7 +162,7 @@ One server hosts every modality through the model registry. A backend is a plugi
 ### VoxCPM2 speech (`POST /v1/audio/speech`)
 
 Load a local `mlx-community/VoxCPM2-bf16` snapshot. Send `input` and optionally `instructions` for delivery, `ref_audio` for voice identity, or both.
-The reference is a base64-encoded mono or stereo WAV up to 30 seconds. VoxCPM2 needs no transcript.
+The reference is a complete base64-encoded mono or stereo WAV up to 30 seconds. VoxCPM2 needs no transcript.
 The combined prompt is limited to 1,024 positions. The tokenized text and optional parenthesized direction
 share this budget with one audio start token. A recording also uses two delimiters and one position for each
 160 ms of reference audio, rounded up. The text and direction together can occupy at most 8,192 UTF-8 bytes.
@@ -174,6 +174,8 @@ With `stream: true`, the server reports progress over SSE and includes the WAV i
 ```
 
 `seed` defaults to 0. `max_tokens` caps acoustic patches at 160 ms each (1–600, default 600).
+If that limit cuts off speech, the server sets `X-Audio-Truncated: true` on WAV and PCM responses or `"truncated": true` on the final SSE event.
+A natural stop on the last allowed patch counts as complete.
 `steps` sets Euler iterations per patch (2–32, default 10). Named voices, transcripts and continuation prompts are unsupported.
 
 ### Image requests (`POST /v1/images/generations`)
@@ -256,6 +258,9 @@ A model whose table declares `SpeechHooks` (LFM3-Audio, LFM3-Omni) answers in sp
 - **`/v1/audio/speech`**: `input`, `voice`, `response_format` `wav|pcm`; the TTS recipe, `<|audio_start|>` prefilled.
   `stream: true` sends each 4-frame chunk as the codec decodes it (`api/speech_stream.zig` `Live`): with `pcm`, a
   chunked `audio/pcm` body; with `wav`, SSE `audio` events and then `complete` with the whole WAV.
+- Speech plugins can mark a take that exhausted a generation limit in any chunk. Buffered WAV and PCM responses
+  then carry `X-Audio-Truncated: true` and SSE includes `"truncated":true` in the final `complete` event.
+  Live PCM logs the limit on the server because its headers have already been sent.
 - **`/v1/audio/transcriptions`** on such a model: the ASR recipe (`Perform ASR in <Language>.` from `language`);
   `prompt` is a named 400 (the recipe is the prompt).
 - **App**: voice transcribes every utterance with Qwen3-ASR on our server (`VoiceASR`, no Apple dictation; missing =
