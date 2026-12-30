@@ -151,6 +151,12 @@ fn stepsIn(b: *const job.Body, default: u32, lo: u32, hi: u32) ?u32 {
     return if (n < lo or n > hi) null else @intCast(n);
 }
 
+fn validDimension(b: *const job.Body, key: []const u8) bool {
+    if (b.get(key) == null) return true;
+    const value = b.uint(key) orelse return false;
+    return value != 0 and value <= std.math.maxInt(u32);
+}
+
 fn u32Field(b: *const job.Body, key: []const u8, default: u32) u32 {
     return @intCast(@min(b.uint(key) orelse default, std.math.maxInt(u32)));
 }
@@ -657,8 +663,13 @@ fn step(ep: *anyopaque, req: *const abi.Request, progress: *const abi.Progress) 
     }
     const student = e.realita or e.pdd != null;
     const two_time = if (e.geometry.two_time) |*tt| tt else null;
+    if (b.get("soundtrack_mlx_noise") != null and !b.flag("video_to_audio"))
+        return bad("'soundtrack_mlx_noise' requires 'video_to_audio'");
     if (b.flag("video_to_audio")) {
-        inline for (.{ "fast", "turbo" }) |key| {
+        inline for (.{ "width", "height", "num_frames" }) |key| {
+            if (!validDimension(&b, key)) return bad("'video_to_audio' requires a positive integer for '" ++ key ++ "'");
+        }
+        inline for (.{ "fast", "turbo", "soundtrack_mlx_noise" }) |key| {
             if (b.get(key)) |v| if (v != .bool) return bad("'video_to_audio' requires a boolean for '" ++ key ++ "'");
         }
         if (fieldSet(&b, "chain_windows") and b.uint("chain_windows") != 1) return bad("'video_to_audio' requires chain_windows 1");
@@ -1003,6 +1014,7 @@ fn step(ep: *anyopaque, req: *const abi.Request, progress: *const abi.Progress) 
         .frames = requested_frames,
         .steps = steps,
         .seed = seed,
+        .staged_noise = b.flag("soundtrack_mlx_noise"),
         .speed = speed,
         .turbo = turbo,
         .pdd = e.pdd,
@@ -1038,7 +1050,10 @@ fn step(ep: *anyopaque, req: *const abi.Request, progress: *const abi.Progress) 
 fn encodeResult(res: *const h3.GenResult, soundtrack: ?[]const u8, audio_only: bool, s: mlx.mlx_stream, progress: *const abi.Progress) ![]u8 {
     var pcm: ?[]u8 = null;
     defer if (pcm) |p| gpa.free(p);
-    if (res.audio) |wave| pcm = try h3.audioToPcm16(gpa, wave, s);
+    if (res.audio) |wave| {
+        if (audio_only) try h3.checkSoundtrackShape(mlx.getShape(wave), res.frame_count);
+        pcm = try h3.audioToPcm16(gpa, wave, s);
+    }
     const audio: ?video_out.Audio = if (soundtrack orelse pcm) |p| .{ .sample_rate = @import("audio.zig").SAMPLE_RATE, .channels = 2, .pcm16 = p } else null;
     if (audio_only) return video_out.soundtrack(gpa, audio orelse return error.MissingAudio);
     const rgb = try h3.pixelsToRgb8Progress(gpa, res, s, job.progressOf(progress));
@@ -2090,6 +2105,14 @@ test "minimax_h3 video_to_audio requires explicit single-window options of the r
         .{ "\"turbo\":\"true\"", "turbo" },
         .{ "\"chain_windows\":\"1\"", "chain_windows" },
         .{ "\"chain_windows\":2", "chain_windows" },
+        .{ "\"num_frames\":0", "num_frames" },
+        .{ "\"num_frames\":\"5\"", "num_frames" },
+        .{ "\"width\":false", "width" },
+        .{ "\"width\":-1", "width" },
+        .{ "\"width\":4294967296", "width" },
+        .{ "\"height\":null", "height" },
+        .{ "\"height\":64.5", "height" },
+        .{ "\"soundtrack_mlx_noise\":1", "soundtrack_mlx_noise" },
     }) |case| {
         const out = try pack.run("{\"prompt\":\"wind\",\"video_to_audio\":true," ++ case[0] ++ "}");
         try testing.expect(out == .refused and std.mem.indexOf(u8, out.refused.why.slice(), case[1]) != null);
@@ -2136,4 +2159,11 @@ test "minimax_h3 video_to_audio stops during frame upload, image decode and enco
     try pack.expectLeaves(body, &.{}, "Encoding first frame", 0);
     try pack.expectLeaves(body, &.{}, "Encoding source video", 0);
     try pack.expectLeaves(body, &.{}, "Encoding prompt", 0);
+}
+
+test "minimax_h3 explicit media dimensions must fit a positive u32" {
+    var b = job.Body.parse(testing.allocator, "{\"n\":null,\"f\":2.5,\"v\":5,\"z\":0,\"large\":4294967296}").?;
+    defer b.deinit();
+    try testing.expect(validDimension(&b, "v") and validDimension(&b, "omitted"));
+    for ([_][]const u8{ "n", "f", "z", "large" }) |key| try testing.expect(!validDimension(&b, key));
 }
