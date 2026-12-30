@@ -4619,6 +4619,8 @@ fn generateOne(
     defer allocator.free(ref_blocks);
     for (req.refs, 0..) |m, i| ref_blocks[i] = refBlockFor(m.ref);
 
+    const frozen = if (req.init) |ic| ic.freeze_video else false;
+    const source_progress = if (frozen) progress else null;
     var anchors_buf: [2]KeyframeAnchor = undefined;
     var anchors: []const KeyframeAnchor = &.{};
     if (req.keyframes.len > 0 or req.refs.len > 0) {
@@ -4669,7 +4671,8 @@ fn generateOne(
             }
             for (req.keyframes, 0..) |kf, ki| {
                 anchors_buf[ki] = kf.anchor;
-                const lat = try enc.?.encodeImage(kf.pixels, req.encode_lift, allocator, s);
+                if (source_progress) |p| p.emit("Encoding first frame", 0, req.steps);
+                const lat = try enc.?.encodeVideoProgress(kf.pixels, req.encode_lift, allocator, s, source_progress);
                 defer _ = mlx.mlx_array_free(lat);
                 try rows_list.append(allocator, try patchifyVideo(lat, s));
             }
@@ -4757,7 +4760,6 @@ fn generateOne(
     }
 
     // ── 1.6 init_video: the clip the target starts from, encoded and its encoders released before the text encoder ──
-    const frozen = if (req.init) |ic| ic.freeze_video else false;
     var init_video_rows: ?mlx.mlx_array = null;
     defer if (init_video_rows) |x| {
         _ = mlx.mlx_array_free(x);
@@ -4780,7 +4782,8 @@ fn generateOne(
             defer venc.deinit();
             try venc.materialize();
             vload_ms = split.lapMs();
-            const lat = try venc.encodeVideo(ic.pixels, req.encode_lift, allocator, s);
+            if (source_progress) |p| p.emit("Encoding source video", 0, req.steps);
+            const lat = try venc.encodeVideoProgress(ic.pixels, req.encode_lift, allocator, s, source_progress);
             defer _ = mlx.mlx_array_free(lat);
             const ls = mlx.getShape(lat);
             if (ls[2] != shape.latent_t or ls[3] != lat_h or ls[4] != lat_w) return error.InitLatentShapeMismatch;
@@ -4942,7 +4945,7 @@ fn generateOne(
     });
 
     // A cold set is credited only after loading the DiT. Don't strand an unbilled encoder.
-    if (fixed and progress != null and progress.?.boundary()) {
+    if ((fixed or frozen) and progress != null and progress.?.boundary()) {
         if (req.resident) |r| if (r.dit == null) r.dropTextEncoder();
         return error.Cancelled;
     }
