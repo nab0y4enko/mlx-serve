@@ -178,6 +178,7 @@ Marks: **H** no model needed; **E** env-gated on a pack (SKIP without); **R** ne
 - `test_video_gen.sh` LTX · `test_video_preview.sh` (part **H**) · `test_minimax_h3.sh`, `test_h3_resident.sh`, `test_fasth3_omni.sh`, `test_hyperflow_h3_flash.sh` H3 · `test_minimax_h3_image.sh` H3-Image
 - `test_voice_assessment.sh` **E** CAM++ / emotion2vec / UTMOS HTTP parity · `dump_voice_assessment_fixture.py` speech-mlx oracle
 - `test_dots_tts_edit.sh` speech edits with source and reference WAVs (`DOTS_EDIT_MODEL`) · `dump_dots_tts_edit.py` seeded speech-mlx oracle
+- `dots_edit_preservation.py` optional paired edits with local ASR and CAM++ packs for transcript, timing and speaker comparisons
 - `test_tts.sh`, `test_tts_quant.sh`, `test_tts_clone_cache.sh`, `test_tts_language.sh` Qwen3-TTS · `test_kokoro_tts.sh`
 - `test_fish_drama3.sh` Fish Audio Drama 3 speech, seeded replay, cloning, dialogue, PCM and SSE streams, refusals and cancellation
 - `test_voxcpm2.sh` directed voice cloning, repeatable seeds and request refusals · `voxcpm2_oracle.py` mlx-audio parity
